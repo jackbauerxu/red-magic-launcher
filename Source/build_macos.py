@@ -44,7 +44,7 @@ def build(dest):
     for name in (*MODULES,'Start.command','README-zh.txt','build_macos.py','Desktop.m'):
         shutil.copy2(ROOT/name,source/name)
     for test in sorted(ROOT.glob('test_*.py')):
-        if test.name!='test_launcher.py':
+        if test.name != 'test_launcher.py' and not test.name.startswith('test_windows'):
             shutil.copy2(test,source/test.name)
     subprocess.run(['/usr/bin/codesign','--force','--sign','-',str(app)],check=True)
     subprocess.run(['/usr/bin/codesign','--verify','--strict','--deep',str(app)],check=True)

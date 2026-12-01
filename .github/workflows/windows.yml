@@ -1,0 +1,37 @@
+name: Windows portable build
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'Source/**'
+      - 'scripts/build-windows.ps1'
+      - 'scripts/smoke-windows.ps1'
+      - 'README-Windows.txt'
+      - '.github/workflows/windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12.10'
+          architecture: x64
+      - name: Build and smoke-test Windows x64 executable
+        shell: pwsh
+        run: ./scripts/build-windows.ps1
+      - name: Upload the verified portable archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Red-Magic-Launcher-Windows-x64-1.0.3
+          path: dist/Red-Magic-Launcher-Windows-x64-1.0.3.zip
+          if-no-files-found: error
+          compression-level: 0

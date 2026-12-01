@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """本地规则和指定 Skills 备份。文本可能含秘密；不保证自动脱敏。"""
-from mac_paths import ask_path
+from mac_paths import ask_path, is_link_or_reparse, has_reparse_ancestor
+import sys
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ import re
 import secrets
 import stat
 import zipfile
+import unicodedata
 
 MAX_FILE=10*1024*1024
 MAX_TOTAL=100*1024*1024
@@ -20,11 +22,12 @@ NAME=re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')
 def safe_path(path):
     if not isinstance(path,str) or '\\' in path or '\x00' in path: return False
     parts=path.split('/')
-    if any(not x or x in ('.','..') or x.startswith('.') or BLOCKED.search(x) for x in parts): return False
+    if any(not x or x in ('.','..') or x.startswith('.') or BLOCKED.search(x) or x[-1] in ' . ' or any(ord(c)<32 or c in '<>:"|?*' for c in x) or re.fullmatch(r'(?i)(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\..*)?', x) for x in parts): return False
     return path == 'CLAUDE.md' or (len(parts)>=3 and parts[0]=='skills' and NAME.fullmatch(parts[1]) is not None)
 
 def read_regular(path):
-    fd=os.open(str(path),os.O_RDONLY|getattr(os,'O_NOFOLLOW',0)|getattr(os,'O_NONBLOCK',0))
+    if is_link_or_reparse(path) or (sys.platform == 'win32' and has_reparse_ancestor(path)): raise ValueError('不允许符号链接或重解析点')
+    fd=os.open(str(path),os.O_RDONLY|getattr(os,'O_NOFOLLOW',0)|getattr(os,'O_NONBLOCK',0)|getattr(os,'O_BINARY',0))
     try:
         st=os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or st.st_size>MAX_FILE: raise ValueError('不是普通文件或文件过大：'+str(path))
@@ -36,33 +39,34 @@ def read_regular(path):
 
 def create_backup(source, dest, include_rules, skill_names):
     source=pathlib.Path(source); dest=pathlib.Path(dest)
-    if source.is_symlink() or not source.is_dir(): raise ValueError('源目录不存在或为符号链接')
+    if is_link_or_reparse(source) or (sys.platform == 'win32' and has_reparse_ancestor(source)) or not source.is_dir(): raise ValueError('源目录不存在或为符号链接')
     if len(set(skill_names))!=len(skill_names): raise ValueError('重复的技能名称')
     items=[]; skipped=[]
     if include_rules and (source/'CLAUDE.md').exists(): items.append((source/'CLAUDE.md','CLAUDE.md'))
     for name in skill_names:
         if not NAME.fullmatch(name) or name in ('.','..'): raise ValueError('技能名称无效')
         skills=source/'skills'; folder=skills/name
-        if skills.is_symlink() or folder.is_symlink() or not folder.is_dir(): raise ValueError('技能目录不存在或为符号链接：'+name)
+        if is_link_or_reparse(skills) or is_link_or_reparse(folder) or not folder.is_dir(): raise ValueError('技能目录不存在或为符号链接：'+name)
         for root,dirs,files in os.walk(str(folder),followlinks=False):
             for dn in list(dirs):
                 p=pathlib.Path(root)/dn; rel=p.relative_to(source).as_posix()
-                if p.is_symlink() or dn.startswith('.') or BLOCKED.search(dn): dirs.remove(dn); skipped.append(rel)
+                if is_link_or_reparse(p) or dn.startswith('.') or BLOCKED.search(dn): dirs.remove(dn); skipped.append(rel)
             for fn in files:
                 p=pathlib.Path(root)/fn; rel=p.relative_to(source).as_posix()
-                if p.is_symlink() or not safe_path(rel): skipped.append(rel); continue
+                if is_link_or_reparse(p) or not safe_path(rel): skipped.append(rel); continue
                 items.append((p,rel))
     payload=[]; total=0
     for p,rel in items:
-        if p.is_symlink(): skipped.append(rel); continue
+        if is_link_or_reparse(p): skipped.append(rel); continue
         data, executable=read_regular(p)
         if SECRET_CONTENT.search(data): raise ValueError('检测到疑似敏感内容，已停止导出，请检查：'+rel)
         total+=len(data)
         if len(payload)>=MAX_FILES or total>MAX_TOTAL: raise ValueError('文件数量或总大小超限')
         payload.append((rel,data,executable))
     if not payload: raise ValueError('没有可导出的文件')
+    if not portable_names_valid([p for p,_,_ in payload]): raise ValueError('文件或目录大小写冲突，无法创建跨平台备份')
     manifest={'version':1,'files':[{'path':p,'size':len(b),'sha256':hashlib.sha256(b).hexdigest(),'executable':x} for p,b,x in payload]}
-    fd=os.open(str(dest),os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+    fd=os.open(str(dest),os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,'O_BINARY',0),0o600)
     try:
         with os.fdopen(fd,'wb') as f, zipfile.ZipFile(f,'w',zipfile.ZIP_DEFLATED) as z:
             z.writestr('manifest.json',json.dumps(manifest,ensure_ascii=False,indent=2))
@@ -79,10 +83,23 @@ def limited_read(z, info):
     if len(data)!=info.file_size or len(data)>MAX_FILE: raise ValueError('文件大小不匹配')
     return data
 
+def portable_names_valid(names):
+    # Windows/macOS can merge paths which are distinct on a case-sensitive host.
+    seen={}
+    for name in names:
+        parts=name.split('/')
+        for i in range(1,len(parts)+1):
+            prefix='/'.join(parts[:i])
+            key=unicodedata.normalize('NFC',prefix).casefold()
+            previous=seen.get(key)
+            if previous is not None and previous!=prefix: return False
+            seen[key]=prefix
+    return len(names)==len(set(names))
+
 def inspect_backup(archive):
     with zipfile.ZipFile(str(archive)) as z:
         entries=z.infolist(); names=[e.filename for e in entries]
-        if not names or len(entries)>MAX_FILES+1 or len(names)!=len(set(names)): raise ValueError('备份格式不正确')
+        if not names or len(entries)>MAX_FILES+1 or not portable_names_valid(names): raise ValueError('备份格式不正确')
         if 'manifest.json' not in names:
             files=[]; total=0
             for info in entries:
@@ -112,7 +129,7 @@ def inspect_backup(archive):
 
 def conflicts_for(target, paths):
     target=pathlib.Path(target)
-    if target.is_symlink(): return list(paths)
+    if is_link_or_reparse(target) or (sys.platform == 'win32' and has_reparse_ancestor(target)): return list(paths)
     target=target.parent.resolve()/target.name
     conflicts=[]
     for rel in paths:
@@ -120,7 +137,7 @@ def conflicts_for(target, paths):
         p=target.joinpath(*rel.split('/'))
         for entry in [p]+list(p.parents):
             if entry==target.parent: break
-            if entry.is_symlink() or entry.exists() and (entry==p or not entry.is_dir()):
+            if is_link_or_reparse(entry) or entry.exists() and (entry==p or not entry.is_dir()):
                 conflicts.append(rel); break
     return conflicts
 
@@ -130,14 +147,14 @@ def restore_backup(archive, target, selected=None):
     selected=allpaths if selected is None else list(selected)
     if not selected or len(selected)!=len(set(selected)) or any(x not in allpaths for x in selected): raise ValueError('恢复选择无效')
     target=pathlib.Path(target)
-    if target.is_symlink(): raise ValueError('目标目录为符号链接')
+    if is_link_or_reparse(target) or (sys.platform == 'win32' and has_reparse_ancestor(target)): raise ValueError('目标目录含符号链接或重解析点')
     # Resolve system ancestors (for example macOS /var) before checking children.
     target=target.parent.resolve()/target.name
     for rel in selected:
         p=target.joinpath(*rel.split('/'))
         for parent in [p]+list(p.parents):
             if parent==target.parent: break
-            if parent.is_symlink() or parent.exists() and (parent==p or not parent.is_dir()): raise FileExistsError('目标已存在或含链接：'+str(parent))
+            if is_link_or_reparse(parent) or parent.exists() and (parent==p or not parent.is_dir()): raise FileExistsError('目标已存在或含链接：'+str(parent))
     created=[]; dirs=[]
     try:
         if not target.exists():
@@ -149,17 +166,17 @@ def restore_backup(archive, target, selected=None):
                 p=target.joinpath(*rel.split('/'))
                 missing=[]; parent=p.parent
                 while parent!=target and not parent.exists(): missing.append(parent); parent=parent.parent
-                if parent.is_symlink(): raise ValueError('目录变为链接')
+                if is_link_or_reparse(parent): raise ValueError('目录变为链接')
                 for directory in reversed(missing): directory.mkdir(); dirs.append(directory)
                 for ancestor in [p.parent]+list(p.parent.parents):
-                    if ancestor.is_symlink(): raise ValueError('目录变为链接')
+                    if is_link_or_reparse(ancestor): raise ValueError('目录变为链接')
                     if ancestor==target: break
                 data=limited_read(z,z.getinfo(rel))
                 if len(data)!=before[rel]['size'] or hashlib.sha256(data).hexdigest()!=before[rel]['sha256']: raise ValueError('备份发生变化')
-                fd=os.open(str(p),os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,'O_NOFOLLOW',0),0o600)
+                fd=os.open(str(p),os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,'O_NOFOLLOW',0)|getattr(os,'O_BINARY',0),0o600)
                 created.append(p)
                 with os.fdopen(fd,'wb') as f: f.write(data)
-                if before[rel].get('executable',False): os.chmod(str(p),0o700)
+                if before[rel].get('executable',False) and sys.platform != 'win32': os.chmod(str(p),0o700)
         return {'restored':len(created),'path':str(target)}
     except BaseException:
         for p in reversed(created):
@@ -177,9 +194,9 @@ def backup_menu():
     choice=input('选择：').strip()
     try:
         if choice=='1':
-            source=pathlib.Path(input('Claude 配置目录（回车使用 ~/.claude）：').strip() or '~/.claude').expanduser()
+            source=pathlib.Path(ask_path('Claude 配置目录（回车使用 ~/.claude）','folder') or '~/.claude').expanduser()
             skills=source/'skills'
-            names=sorted(p.name for p in skills.iterdir() if p.is_dir() and not p.is_symlink()) if skills.is_dir() and not skills.is_symlink() else []
+            names=sorted(p.name for p in skills.iterdir() if p.is_dir() and not is_link_or_reparse(p)) if skills.is_dir() and not is_link_or_reparse(skills) else []
             print('可选 Skills：'+(', '.join(names) or '无'))
             chosen=input('输入技能名称，逗号分隔；回车不选择：').strip()
             selected=[s.strip() for s in chosen.split(',') if s.strip()]
@@ -208,7 +225,7 @@ def backup_menu():
                 if not indexes or len(indexes)!=len(set(indexes)) or any(i<1 or i>len(entries) for i in indexes): raise ValueError('文件序号无效')
                 selected=[entries[i-1] for i in indexes]
             else: selected=entries
-            target=pathlib.Path(input('目标配置目录绝对路径：').strip()).expanduser()
+            target=pathlib.Path(ask_path('目标配置目录绝对路径','folder')).expanduser()
             if not target.is_absolute(): raise ValueError('必须输入绝对路径')
             conflicts=conflicts_for(target,selected)
             if conflicts:

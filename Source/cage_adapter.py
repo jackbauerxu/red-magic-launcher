@@ -2,6 +2,7 @@
 from mac_paths import ask_path, publish_project_file
 import json
 import os
+import platform
 import re
 import pathlib
 import plistlib
@@ -13,7 +14,29 @@ OFFICIAL_INSTALL = 'https://claude-cage.com/docs/installation/'
 MAX_CONFIG = 8 * 1024 * 1024
 
 
+def windows_install_candidates():
+    paths = []
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Microsoft\Windows\CurrentVersion\Uninstall\ClaudeCage') as key:
+            value, kind = winreg.QueryValueEx(key, 'InstallLocation')
+        if kind in (winreg.REG_SZ, winreg.REG_EXPAND_SZ):
+            paths.append(pathlib.Path(os.path.expandvars(value)))
+    except (ImportError, OSError, ValueError):
+        pass
+    local = os.environ.get('LOCALAPPDATA')
+    if local:
+        paths.append(pathlib.Path(local)/'Programs'/'Cage')
+    paths.append(pathlib.Path('D:/Cage'))
+    return paths
+
+
 def locate_app(home=None):
+    if platform.system() == 'Windows':
+        for directory in windows_install_candidates():
+            app = directory/'Cage.exe'
+            if app.is_file(): return app
+        return None
     home = pathlib.Path(home or pathlib.Path.home())
     for app in (pathlib.Path('/Applications/Cage.app'), home/'Applications/Cage.app'):
         if app.is_dir(): return app
@@ -21,6 +44,11 @@ def locate_app(home=None):
 
 
 def locate_cli(home=None):
+    if platform.system() == 'Windows':
+        for directory in windows_install_candidates():
+            cli = directory/'resources'/'cage.exe'
+            if cli.is_file() and (directory/'Cage.exe').is_file(): return cli
+        return None
     app = locate_app(home)
     if not app: return None
     cli = app/'Contents/Resources/cage'
@@ -30,7 +58,7 @@ def locate_cli(home=None):
 def run_json(cli, args, body=None, timeout=15):
     data = None if body is None else json.dumps(body, ensure_ascii=False)
     stdin_args = {'stdin': subprocess.DEVNULL} if data is None else {'input': data}
-    proc = subprocess.run([str(cli), 'agent'] + list(args), text=True,
+    proc = subprocess.run([str(cli), 'agent'] + list(args), text=True, encoding='utf-8',
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout, **stdin_args)
     try:
         result = json.loads(proc.stdout)
@@ -66,10 +94,57 @@ def call(cli, action, body=None, timeout=15):
 
 
 def open_app(cli=None):
+    if platform.system() == 'Windows':
+        app = cli.parent.parent/'Cage.exe' if cli else locate_app()
+        if not app or app.name.lower() != 'cage.exe' or not app.is_file():
+            raise RuntimeError('未找到 Cage 工作台程序。')
+        subprocess.Popen([str(app)], shell=False, close_fds=True)
+        return
     app = cli.parent.parent.parent if cli else locate_app()
     if not app or app.name != 'Cage.app' or not app.is_dir():
         raise RuntimeError('未确认 Cage 应用路径。')
     subprocess.run(['/usr/bin/open', str(app)], check=True)
+
+
+def windows_signature_status(path):
+    system_root = os.environ.get('SystemRoot')
+    if not system_root: raise RuntimeError('无法定位 Windows PowerShell 验签工具。')
+    powershell = pathlib.Path(system_root)/'System32'/'WindowsPowerShell'/'v1.0'/'powershell.exe'
+    if not powershell.is_file(): raise RuntimeError('无法定位 Windows PowerShell 验签工具。')
+    env = os.environ.copy()
+    env['RED_MAGIC_INSTALLER_TO_VERIFY'] = str(path)
+    command = "$s=Get-AuthenticodeSignature -LiteralPath $env:RED_MAGIC_INSTALLER_TO_VERIFY; if ($s.Status -eq 'Valid') {exit 0} elseif ($s.Status -eq 'NotSigned') {exit 2} else {exit 1}"
+    result = subprocess.run([str(powershell), '-NoProfile', '-NonInteractive', '-Command', command], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+    return {0: 'Valid', 2: 'NotSigned'}.get(result.returncode, 'InvalidOrUnknown')
+
+
+def open_windows_setup(path, verified_digest=None, official_verified=False):
+    p = pathlib.Path(path).expanduser()
+    if not p.is_absolute() or not p.is_file() or not re.fullmatch(r'Cage-[0-9]+\.[0-9]+\.[0-9]+-windows-amd64-setup\.exe', p.name):
+        raise ValueError('请选择官方 Windows x64 Cage 安装程序。')
+    h = hashlib.sha256()
+    with p.open('rb') as f:
+        for block in iter(lambda: f.read(1024 * 1024), b''): h.update(block)
+    actual = h.hexdigest()
+    print('SHA256:', actual)
+    if verified_digest is not None and actual != verified_digest:
+        raise ValueError('安装程序自下载校验后发生变化；未执行。')
+    if verified_digest is None and input('已与官方 Release 完整核对 SHA256？[y/N] ').strip().lower() != 'y': return
+    status = windows_signature_status(p)
+    if status == 'NotSigned':
+        if not (official_verified and verified_digest is not None):
+            raise RuntimeError('安装包未签名；手动选择的文件请改用菜单 1 下载并核对官方摘要。')
+        print('此官方摘要匹配的安装包未签名，发布者身份无法通过 Authenticode 验证。')
+        if input('仍要使用 Windows 正常打开未签名安装包？[y/N] ').strip().lower() != 'y':
+            print('已取消打开安装包。')
+            return
+    elif status != 'Valid':
+        raise RuntimeError('安装程序签名无效或状态未知；未运行。')
+    else:
+        print('安装程序 Authenticode 签名状态为 Valid。')
+    print('Windows 可能要求系统授权，请在系统界面完成安装。')
+    os.startfile(str(p))
+    print('安装向导已打开。完成后重新运行环境检查；这不表示安装已完成。')
 
 
 def cage_app_candidates(home=None):
@@ -211,7 +286,10 @@ def cage_menu(section):
     cli = locate_cli()
     if section == 'install':
         print('Cage CLI：', str(cli) if cli else '未在常见路径找到，可能安装在其他位置。')
-        print('1 自动下载官方稳定版并校验\n2 打开已下载的官方 DMG 并验证安装\n3 授权共享项目\n4 官方安装说明\n其他 返回')
+        is_windows = platform.system() == 'Windows'
+        if is_windows: print('Windows x64 需要硬件虚拟化、Windows 虚拟机监控程序平台与 WebView2；按 Cage 安装向导处理。')
+        installer_name = 'Windows 安装程序' if is_windows else 'DMG'
+        print('1 自动下载官方稳定版并校验\n2 打开已下载的官方 %s\n3 授权共享项目\n4 官方安装说明\n其他 返回' % installer_name)
         choice = input('请选择：').strip()
         if choice == '1':
             try:
@@ -222,14 +300,18 @@ def cage_menu(section):
                     dmg = cage_download.download(asset)
                     print('SHA256 校验通过，打开系统安装界面。')
                     try:
-                        open_dmg(dmg, verified_digest=asset['sha256'], expected_version=asset['tag'][1:])
-                    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                        if is_windows: open_windows_setup(dmg, verified_digest=asset['sha256'], official_verified=True)
+                        else: open_dmg(dmg, verified_digest=asset['sha256'], expected_version=asset['tag'][1:])
+                    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
                         print('安装或验证未完成：%s；已校验的安装包保留于 %s。' % (exc, dmg))
             except Exception:
-                print('自动下载未完成；可检查网络或选择已有官方 DMG 手动核对。')
+                print('自动下载未完成；可检查网络或选择已有官方安装包手动核对。')
         elif choice == '2':
-            try: open_dmg(ask_path('官方 DMG 路径'))
-            except (OSError, ValueError, subprocess.SubprocessError) as exc: print('安装未完成：', exc)
+            try:
+                selected = ask_path('官方 ' + installer_name + ' 路径')
+                if is_windows: open_windows_setup(selected)
+                else: open_dmg(selected)
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc: print('安装未完成：', exc)
         elif choice == '3': cage_menu('work')
         elif choice == '4': webbrowser.open(OFFICIAL_INSTALL)
         return

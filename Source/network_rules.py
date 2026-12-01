@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 from mac_paths import ask_path
 
@@ -14,6 +15,14 @@ LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,40}")
 
 
 def importer(*args):
+    if sys.platform == "win32":
+        try:
+            from windows_mihomo import import_rules
+        except ModuleNotFoundError as error:
+            if error.name != "yaml":
+                raise
+            raise ValueError("此 Windows 安装缺少 PyYAML。请重新解压完整安装包，源码环境请安装 PyYAML 6+。") from None
+        return import_rules(*args)
     ruby = "/usr/bin/ruby"
     if not os.access(ruby, os.X_OK):
         raise ValueError("此 Mac 缺少系统 Ruby。解压目录中的 netcoffee-claude.yaml 可作为 Mihomo classical 规则集载入。")
@@ -28,6 +37,8 @@ def importer(*args):
 
 def merge_menu():
     print("选择该账号所用的 Mihomo 规则模式配置。副本会保留原配置中的节点凭据，请保存在本人控制的目录。")
+    if sys.platform == "win32":
+        print("Windows 副本继承所在文件夹的访问权限。")
     raw = ask_path("已有 Mihomo YAML 配置")
     if not raw:
         return
