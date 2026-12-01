@@ -1,0 +1,43 @@
+{
+  "product": "Red Magic Launcher",
+  "version": "1.0.3",
+  "verified_local_date": "2026-12-02",
+  "timezone": "Asia/Singapore",
+  "mac": "macOS 27.2.1 arm64",
+  "test_suite": {
+    "distinct": 102,
+    "python_3_9_6": "102 passed",
+    "python_3_12_13": "102 passed"
+  },
+  "native": "Mac window and Environment Check panel observed. Current host reports CLI unavailable.",
+  "cage": {
+    "upstream_release_reviewed": "v0.2.3",
+    "source_contract": "The v0.2.3 release source declares the per-account proxy_node_id field; host capability tests cover old, supported, missing and unknown schemas. No live 0.2.3 account binding on this Mac.",
+    "old_build": "0.1.8 capability absence confirmed in prior 1.0.2 hardware test; new compatibility message checked with fixtures.",
+    "host": "Cage data directory present but no installed Cage or T3 binaries identified."
+  },
+  "guest_https": {
+    "scope": "Real loopback TLS and HTTP, synthetic pause on macOS; verified new probe and result_code. System proxy and accounts untouched.",
+    "ordinary_pause_still_reachable": {
+      "observed": "HTTP 200 and HTTP 403",
+      "exit": 2
+    },
+    "paused_no_response": {
+      "observed": "Two requests timed out after 8 seconds each; reachable before and after.",
+      "exit": 0
+    },
+    "missing_or_indeterminate": "Exit 3 covered by test. Exit 0 describes only the sampled targets.",
+    "guest_export": "Content-versioned script, no overwrite, reuse identical copies."
+  },
+  "release_checks": {
+    "ad_hoc_signature": "codesign verified",
+    "developer_id_notarization": "pending",
+    "native_actions": "Seven bundled executable routes verified"
+  },
+  "pending": [
+    "Two real account sessions and expected public egress IP after switch and restart",
+    "Cage Linux guest real pause and recovery",
+    "Real T3 Claude thread in selected guest and quota display",
+    "Fresh macOS first-run and Developer ID/notarized distribution"
+  ]
+}
