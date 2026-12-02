@@ -1,4 +1,4 @@
-Red Magic 统一启动器 1.0.3 · Mac 本机版
+Red Magic 统一启动器 1.0.4 · Mac 本机版
 
 解压后双击 Red Magic Launcher.app。在左侧选择功能，再点右侧按钮。操作向导在终端中显示每一步。可将应用单独移入“应用程序”。也可以在解压目录运行 bash Start.command。
 
@@ -13,6 +13,12 @@ Apple 芯片版，macOS 13 或更高版本。Claude-Cage 要求 macOS 14 或更�
 5. 在“账号与规则”使用 Cage 内置账号管理。需要独立 CLI 配置或共享 Skills 时，将账号工具导出至已共享项目，在客机终端内运行。两种方式各自管理账号，凭据由 Claude 保存。
 6. 在“进入工作”打开 Cage 工作台或项目。接入 T3 时，在目标 Cage 客机中生成一次性校验文件，再通过实际 T3 Claude 对话的 Bash 工具读取。按向导核对结果，切换环境后重新验证。
 7. 在“导出与恢复”选择规则或 Skills 导出到 ZIP。先检查自定义脚本和文本是否含秘密。ZIP 未加密。私有凭据、MCP 和网络认证请单独保管。恢复时可按序号选文件。如果已有同名文件，可选择跳过冲突，确认后恢复其余条目。
+
+Mac 本机网络哨兵（macOS 14 或更高版本）
+进入「网络设置与验收」，选 5。按向导打开官方发布页，下载 CCMonitor 1.0.4 的 Universal ZIP 并解压。把 CCMonitor.app 放入“应用程序”，或在向导中选择已解压的 .app。启动器会校验支持的上游版本。
+选择只读诊断，可查看本机代理进程与 TUN 探测结果。对 Clash Verge，可在同一次向导中重复检查，比较已保存的代理配置摘要。无法获取的数据会标出。此检查只反映 Mac 主机；查看账号的公网出口或确认断网，请使用 Cage 客机工具。
+持续告警由独立的 CCMonitor 菜单栏面板提供。打开后，它会自行运行上游原生检测。Red Magic 的只读诊断跳过钥匙串，只显示网络字段。向导内没有自动改写 Clash 规则或修改系统网络的步骤。
+CCMonitor 下载与源码 https://github.com/cjakey188-sketch/CCMonitor/releases/tag/v1.0.4
 
 Net.Coffee 账号网络分流
 进入“网络设置与验收”或“账号与规则”，选 4。包内固定了 2026-11-24 页面 YAML payload 的 22 条目的地规则，可直接查看或使用解压目录中的 netcoffee-claude.yaml。

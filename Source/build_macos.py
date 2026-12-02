@@ -10,7 +10,7 @@ SECTIONS = ('inspect', 'clean', 'install', 'network', 'accounts', 'work', 'backu
 MODULES = ('red_magic.py','mac_paths.py','cleanup_wizard.py','claude_cleanup_upstream.py',
            'CLAUDE_CLEANUP_LICENSE','cage_download.py','cage_adapter.py','accounts.py','guest_accounts.py',
            'guest_network.py','t3_gate.py','backup_wizard.py','legacy_entry.py','runtime_setup.sh',
-           'network_rules.py','cage_account_route.py','mihomo_import.rb','netcoffee-claude.yaml')
+           'network_rules.py','cage_account_route.py','ccmonitor.py','mihomo_import.rb','netcoffee-claude.yaml')
 def build(dest):
     dest.mkdir(parents=True, exist_ok=False)
     app = dest/'Red Magic Launcher.app'
@@ -24,7 +24,7 @@ def build(dest):
     with (contents/'Info.plist').open('wb') as f:
         plistlib.dump(dict(CFBundlePackageType='APPL',CFBundleName='Red Magic Launcher',
             CFBundleDisplayName='Red Magic 统一启动器',CFBundleIdentifier='local.redmagic.maclauncher',
-            CFBundleVersion='4',CFBundleShortVersionString='1.0.3',CFBundleExecutable='RedMagicDesk',
+            CFBundleVersion='5',CFBundleShortVersionString='1.0.4',CFBundleExecutable='RedMagicDesk',
             NSHighResolutionCapable=True,LSMinimumSystemVersion='13.0',
             NSHumanReadableCopyright='Red Magic'), f)
     subprocess.run(['xcrun','clang','-fobjc-arc','-framework','AppKit','-framework','QuartzCore',

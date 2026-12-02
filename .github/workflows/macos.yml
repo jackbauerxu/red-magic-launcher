@@ -1,0 +1,49 @@
+name: Mac launcher and CCMonitor
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'Source/**'
+      - 'scripts/verify-macos-ccmonitor.py'
+      - '.github/workflows/macos.yml'
+permissions:
+  contents: read
+jobs:
+  apple-silicon:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+          architecture: arm64
+      - name: Run regression tests
+        run: |
+          python3 -m pip install --only-binary=:all: PyYAML==6.0.3
+          python3 -B -m unittest discover -s Source -q
+      - name: Build native application
+        run: python3 -B Source/build_macos.py "$RUNNER_TEMP/Red-Magic-Mac-1.0.4"
+      - name: Verify upstream and run the packaged Mac entry points
+        run: |
+          cd "$RUNNER_TEMP"
+          url=https://github.com/cjakey188-sketch/CCMonitor/releases/download/v1.0.4/CCMonitor-v1.0.4-macOS-Universal.zip
+          curl -fsSL --retry 3 --max-time 100 "$url" -o CCMonitor.zip
+          echo '43045e5f4d574da123b65d3859afae740ee20d2e18d12862f3180d6d4603eaf3  CCMonitor.zip' | shasum -a 256 -c -
+          ditto -x -k CCMonitor.zip upstream
+          python3 -B "$GITHUB_WORKSPACE/scripts/verify-macos-ccmonitor.py" "$RUNNER_TEMP/Red-Magic-Mac-1.0.4" "$RUNNER_TEMP/upstream/CCMonitor.app"
+          mkdir "$RUNNER_TEMP/download"
+          cp Red-Magic-Mac-1.0.4/Verification.json download/Verification-Mac-1.0.4.json
+          ditto -c -k --norsrc --keepParent Red-Magic-Mac-1.0.4 download/Red-Magic-Launcher-Mac-arm64-1.0.4.zip
+          ditto -x -k download/Red-Magic-Launcher-Mac-arm64-1.0.4.zip roundtrip
+          codesign --verify --strict --deep 'roundtrip/Red-Magic-Mac-1.0.4/Red Magic Launcher.app'
+          cd download
+          shasum -a 256 Red-Magic-Launcher-Mac-arm64-1.0.4.zip > Red-Magic-Mac-1.0.4-SHA256SUMS.txt
+      - name: Upload verified release files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Red-Magic-Launcher-Mac-arm64-1.0.4
+          path: ${{ runner.temp }}/download/
+          if-no-files-found: error

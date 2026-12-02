@@ -282,8 +282,47 @@ def network_check(cli):
     for key,label in [('ready','环境就绪'),('vm_running','客机运行'),('network_open','客机外网放行'),('network_paused','手动暂停')]:
         print(label, {True:'是',False:'否'}.get(state.get(key),'未知') if isinstance(state.get(key),bool) else '未知')
 
+
+def network_menu(cli):
+    is_mac = platform.system() == 'Darwin'
+    if cli:
+        print('1 导入指定本地代理配置\n2 Cage 网络检查\n3 导出 Cage 客机断网验收脚本')
+    else:
+        print('未找到可执行的 Cage CLI。\n1 导出 Cage 客机网络验收脚本')
+    print('4 Net.Coffee 账号分流规则')
+    if is_mac:
+        print('5 Mac 本机网络哨兵（CCMonitor）')
+    print('0 返回')
+    choice = input('请选择：').strip().lower()
+    if is_mac and choice == '5':
+        from ccmonitor import monitor_menu
+        monitor_menu()
+        return
+    try:
+        if choice == '4':
+            from network_rules import rules_menu
+            rules_menu()
+        elif cli and choice == '1':
+            name = input('导入来源名称：').strip()
+            path = ask_path('网络配置文件')
+            if input('确认导入此文件到 Cage？[y/N] ').strip().lower() == 'y':
+                finish_job(cli, import_proxy(cli, name, path))
+        elif cli and choice == '2':
+            print('此操作会触发 Cage 网络检查。若网络已被手动暂停，请保持暂停，改用 Cage 查看状态。')
+            if input('确认当前没有手动暂停并运行检查？[y/N] ').strip().lower() == 'y':
+                network_check(cli)
+        elif (cli and choice == '3') or (not cli and choice in ('1', 'y')):
+            path = ask_path('存放检查工具的共享项目','folder')
+            if input('确认向此项目新增验收脚本？[y/N] ').strip().lower() == 'y':
+                export_network_tool(path)
+    except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
+        print('网络操作未完成：', exc)
+
+
 def cage_menu(section):
     cli = locate_cli()
+    if section == 'network':
+        return network_menu(cli)
     if section == 'install':
         print('Cage CLI：', str(cli) if cli else '未在常见路径找到，可能安装在其他位置。')
         is_windows = platform.system() == 'Windows'
@@ -318,19 +357,6 @@ def cage_menu(section):
     if not cli:
         print('未找到可执行的 Cage CLI；相关操作需使用原生界面。')
         if section == 'work' and locate_app() and input('打开已有 Cage？[y/N] ').strip().lower() == 'y': open_app()
-        elif section == 'network':
-            print('1 导出 Cage 内网络验收脚本\n4 Net.Coffee 账号分流规则\n0 返回')
-            choice = input('请选择：').strip().lower()
-            if choice == '4':
-                from network_rules import rules_menu
-                rules_menu()
-                return
-            if choice not in ('1', 'y'):
-                return
-            try:
-                path = ask_path('存放检查工具的共享项目','folder')
-                if input('确认向此项目新增验收脚本？[y/N] ').strip().lower() == 'y': export_network_tool(path)
-            except (ValueError, OSError) as exc: print('导出未完成：', exc)
         return
     try:
         if section == 'work':
@@ -340,23 +366,6 @@ def cage_menu(section):
             elif choice == '2':
                 path = ask_path('授权 Cage 读写的项目目录','folder')
                 if input('确认共享此项目？[y/N] ').strip().lower() == 'y': finish_job(cli, open_project(cli, path))
-        elif section == 'network':
-            print('1 导入指定本地代理配置\n2 Cage 网络检查\n3 断连验收说明\n4 Net.Coffee 账号分流规则\n其他 返回')
-            choice = input('请选择：').strip()
-            if choice == '4':
-                from network_rules import rules_menu
-                rules_menu()
-            elif choice == '1':
-                name = input('导入来源名称：').strip()
-                path = ask_path('网络配置文件')
-                if input('确认导入此文件到 Cage？[y/N] ').strip().lower() == 'y': finish_job(cli, import_proxy(cli, name, path))
-            elif choice == '2':
-                print('此操作会触发 Cage 网络检查。若网络已被手动暂停，请保持暂停，改用 Cage 查看状态。')
-                if input('确认当前没有手动暂停并运行检查？[y/N] ').strip().lower() == 'y':
-                    network_check(cli)
-            elif choice == '3':
-                path = ask_path('存放检查工具的共享项目','folder')
-                if input('确认向此项目新增验收脚本？[y/N] ').strip().lower() == 'y': export_network_tool(path)
     except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
         print('操作未完成：%s' % exc)
         print('可改用 Cage 原生界面查看错误，不要删除已有环境数据。')

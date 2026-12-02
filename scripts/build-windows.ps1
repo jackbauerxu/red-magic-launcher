@@ -47,6 +47,7 @@ if not windows.countTestCases():
 # Guest filesystem permissions and the guest T3 worker require a Linux process.
 portable = loader.loadTestsFromNames([
     'test_guest_network',
+    'test_ccmonitor_menu.MonitorMenuTests.test_windows_ignores_mac_option_even_when_chosen',
     'test_accounts.GuestAccountTests.test_status_output_only_shows_verified_fields',
     'test_t3_gate.T3GateTests.test_challenge_binds_nonce_and_expires',
     'test_t3_gate.T3GateTests.test_menu_rejects_self_report',
@@ -64,7 +65,8 @@ Path(sys.argv[2]).write_text(json.dumps({
     Invoke-Checked $buildPython @('-X', 'utf8', '-B', '-c', $testRunner, $source, $testReportPath)
 
     $options = @('-m', 'PyInstaller', '--noconfirm', '--clean', '--onefile', '--console',
-        '--name', 'Red-Magic-Launcher', '--noupx', '--hidden-import', 'yaml', '--hidden-import', 'tkinter',
+        '--name', 'Red-Magic-Launcher', '--noupx', '--exclude-module', 'ccmonitor',
+        '--hidden-import', 'yaml', '--hidden-import', 'tkinter',
         '--distpath', $payload, '--workpath', (Join-Path $work 'build'), '--specpath', $work)
     $dataFiles = @('guest_accounts.py', 'guest_network.py', 'netcoffee-claude.yaml')
     foreach ($file in $dataFiles) {
